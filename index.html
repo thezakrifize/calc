@@ -1,0 +1,310 @@
+<!DOCTYPE html>
+<html lang="th">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bounding Box Center Calculator</title>
+  <style>
+    body {
+      font-family: Arial, sans-serif;
+      max-width: 900px;
+      margin: 30px auto;
+      padding: 20px;
+      line-height: 1.6;
+      background: #f7f7f7;
+      color: #222;
+    }
+    h1 {
+      margin-bottom: 10px;
+    }
+    textarea {
+      width: 100%;
+      height: 220px;
+      padding: 12px;
+      font-size: 14px;
+      border: 1px solid #bbb;
+      border-radius: 8px;
+      resize: vertical;
+      box-sizing: border-box;
+      font-family: Consolas, monospace;
+    }
+    button {
+      margin-top: 12px;
+      margin-right: 8px;
+      padding: 10px 16px;
+      font-size: 14px;
+      border: none;
+      border-radius: 8px;
+      cursor: pointer;
+      background: #2d6cdf;
+      color: white;
+    }
+    button:hover {
+      opacity: 0.9;
+    }
+    .secondary {
+      background: #666;
+    }
+    .card {
+      background: white;
+      padding: 16px;
+      border-radius: 10px;
+      margin-top: 18px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.08);
+    }
+    .label {
+      font-weight: bold;
+      margin-top: 8px;
+    }
+    .mono {
+      font-family: Consolas, monospace;
+      word-break: break-word;
+    }
+    .small {
+      font-size: 13px;
+      color: #666;
+    }
+    .error {
+      color: #c62828;
+      font-weight: bold;
+      margin-top: 12px;
+    }
+    .success {
+      color: #1b5e20;
+      font-weight: bold;
+      margin-top: 12px;
+    }
+    pre {
+      background: #f3f3f3;
+      padding: 12px;
+      border-radius: 8px;
+      overflow-x: auto;
+    }
+  </style>
+</head>
+<body>
+  <h1>หา Center แบบ Boundary Box</h1>
+  <p>
+    วางพิกัดทีละบรรทัด เช่น:
+  </p>
+  <pre>14 47 05N 103 30 19E
+14 35 41N 105 12 46E
+14 20 51N 105 12 32E
+14 18 26N 103 06 16E
+14 25 21N 103 05 58E</pre>
+
+  <textarea id="coordsInput">14 47 05N 103 30 19E
+14 35 41N 105 12 46E
+14 20 51N 105 12 32E
+14 18 26N 103 06 16E
+14 25 21N 103 05 58E</textarea>
+
+  <div>
+    <button onclick="calculate()">คำนวณ</button>
+    <button class="secondary" onclick="fillGoogleEarth()">สร้างลิงก์ Google Maps</button>
+    <button class="secondary" onclick="copyResult()">คัดลอกผลลัพธ์</button>
+  </div>
+
+  <div id="message"></div>
+
+  <div class="card" id="resultCard" style="display:none;">
+    <div class="label">Latitude Min / Max</div>
+    <div id="latRange" class="mono"></div>
+
+    <div class="label">Longitude Min / Max</div>
+    <div id="lonRange" class="mono"></div>
+
+    <div class="label">Center (Decimal Degrees)</div>
+    <div id="centerDecimal" class="mono"></div>
+
+    <div class="label">Center (DMS)</div>
+    <div id="centerDMS" class="mono"></div>
+
+    <div class="label">Google Earth / Maps Search</div>
+    <div id="mapLink" class="mono"></div>
+
+    <div class="label">KML Placemark</div>
+    <pre id="kmlText"></pre>
+
+    <div class="small">
+      หมายเหตุ: ค่านี้เป็น <b>Bounding Box Center</b> = จุดกึ่งกลางระหว่าง
+      North/South และ East/West ของชุดพิกัด ไม่ใช่ centroid ของ polygon
+    </div>
+  </div>
+
+  <script>
+    function showMessage(text, type = "error") {
+      const msg = document.getElementById("message");
+      msg.className = type;
+      msg.textContent = text;
+    }
+
+    function clearMessage() {
+      const msg = document.getElementById("message");
+      msg.className = "";
+      msg.textContent = "";
+    }
+
+    function normalizeLine(line) {
+      return line
+        .replace(/[°º]/g, " ")
+        .replace(/[′']/g, " ")
+        .replace(/[″"]/g, " ")
+        .replace(/,/g, " ")
+        .replace(/\s+/g, " ")
+        .trim()
+        .toUpperCase();
+    }
+
+    function parseCoordLine(line) {
+      const clean = normalizeLine(line);
+
+      const regex = /^(\d{1,2})\s+(\d{1,2})\s+(\d{1,2}(?:\.\d+)?)\s*([NS])\s+(\d{1,3})\s+(\d{1,2})\s+(\d{1,2}(?:\.\d+)?)\s*([EW])$/i;
+      const match = clean.match(regex);
+
+      if (!match) {
+        throw new Error(`รูปแบบไม่ถูกต้อง: "${line}"`);
+      }
+
+      let [
+        _,
+        latDeg, latMin, latSec, latHem,
+        lonDeg, lonMin, lonSec, lonHem
+      ] = match;
+
+      latDeg = parseFloat(latDeg);
+      latMin = parseFloat(latMin);
+      latSec = parseFloat(latSec);
+      lonDeg = parseFloat(lonDeg);
+      lonMin = parseFloat(lonMin);
+      lonSec = parseFloat(lonSec);
+
+      let lat = latDeg + latMin / 60 + latSec / 3600;
+      let lon = lonDeg + lonMin / 60 + lonSec / 3600;
+
+      if (latHem === "S") lat *= -1;
+      if (lonHem === "W") lon *= -1;
+
+      return { lat, lon, raw: line };
+    }
+
+    function toDMS(decimal, isLat) {
+      const hemi = isLat
+        ? (decimal >= 0 ? "N" : "S")
+        : (decimal >= 0 ? "E" : "W");
+
+      const abs = Math.abs(decimal);
+      const deg = Math.floor(abs);
+      const minFloat = (abs - deg) * 60;
+      const min = Math.floor(minFloat);
+      const sec = ((minFloat - min) * 60).toFixed(2);
+
+      return `${deg}° ${min}' ${sec}" ${hemi}`;
+    }
+
+    function calculate() {
+      clearMessage();
+
+      const input = document.getElementById("coordsInput").value.trim();
+      if (!input) {
+        showMessage("กรุณาใส่พิกัดก่อน");
+        return;
+      }
+
+      const lines = input
+        .split("\n")
+        .map(line => line.trim())
+        .filter(Boolean);
+
+      if (lines.length < 2) {
+        showMessage("ควรมีอย่างน้อย 2 จุด");
+        return;
+      }
+
+      try {
+        const points = lines.map(parseCoordLine);
+
+        const lats = points.map(p => p.lat);
+        const lons = points.map(p => p.lon);
+
+        const minLat = Math.min(...lats);
+        const maxLat = Math.max(...lats);
+        const minLon = Math.min(...lons);
+        const maxLon = Math.max(...lons);
+
+        const centerLat = (minLat + maxLat) / 2;
+        const centerLon = (minLon + maxLon) / 2;
+
+        document.getElementById("latRange").textContent =
+          `Min: ${minLat.toFixed(6)} | Max: ${maxLat.toFixed(6)}`;
+
+        document.getElementById("lonRange").textContent =
+          `Min: ${minLon.toFixed(6)} | Max: ${maxLon.toFixed(6)}`;
+
+        document.getElementById("centerDecimal").textContent =
+          `${centerLat.toFixed(6)}, ${centerLon.toFixed(6)}`;
+
+        document.getElementById("centerDMS").textContent =
+          `${toDMS(centerLat, true)} , ${toDMS(centerLon, false)}`;
+
+        const googleUrl = `https://www.google.com/maps?q=${centerLat},${centerLon}`;
+        document.getElementById("mapLink").innerHTML =
+          `<a href="${googleUrl}" target="_blank">${centerLat.toFixed(6)}, ${centerLon.toFixed(6)}</a>`;
+
+        const kml = `<Placemark>
+  <name>Bounding Box Center</name>
+  <Point>
+    <coordinates>${centerLon.toFixed(6)},${centerLat.toFixed(6)},0</coordinates>
+  </Point>
+</Placemark>`;
+
+        document.getElementById("kmlText").textContent = kml;
+        document.getElementById("resultCard").style.display = "block";
+
+        window.latestResult = {
+          centerLat,
+          centerLon,
+          dms: `${toDMS(centerLat, true)} , ${toDMS(centerLon, false)}`,
+          kml
+        };
+
+        showMessage("คำนวณสำเร็จ", "success");
+      } catch (err) {
+        document.getElementById("resultCard").style.display = "none";
+        showMessage(err.message || "เกิดข้อผิดพลาด");
+      }
+    }
+
+    function copyResult() {
+      if (!window.latestResult) {
+        showMessage("ยังไม่มีผลลัพธ์ให้คัดลอก");
+        return;
+      }
+
+      const text = `Bounding Box Center
+Decimal: ${window.latestResult.centerLat.toFixed(6)}, ${window.latestResult.centerLon.toFixed(6)}
+DMS: ${window.latestResult.dms}
+
+KML:
+${window.latestResult.kml}`;
+
+      navigator.clipboard.writeText(text)
+        .then(() => showMessage("คัดลอกผลลัพธ์แล้ว", "success"))
+        .catch(() => showMessage("คัดลอกไม่สำเร็จ"));
+    }
+
+    function fillGoogleEarth() {
+      if (!window.latestResult) {
+        showMessage("กรุณาคำนวณก่อน");
+        return;
+      }
+
+      const url = `https://www.google.com/maps?q=${window.latestResult.centerLat},${window.latestResult.centerLon}`;
+      window.open(url, "_blank");
+    }
+
+    // run once on load
+    calculate();
+  </script>
+</body>
+</html>
